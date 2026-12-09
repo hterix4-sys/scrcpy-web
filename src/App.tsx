@@ -1,26 +1,134 @@
-import { useState } from 'react'
-import { Activity, Cable, Monitor, Smartphone, Zap } from 'lucide-react'
-import { getDeviceLabel, isWebUsbSupported, requestAndroidDevice } from './adb/usb'
+import { useEffect, useRef, useState } from 'react'
+import { Activity, Cable, Monitor, Smartphone, Zap, Square, Maximize2 } from 'lucide-react'
+import { connectAndroid, type AndroidConnection } from './adb/connect'
+import { startMirroring, type MirroringSession } from './scrcpy/session'
+
+type Phase = 'idle' | 'connecting' | 'ready' | 'starting' | 'streaming' | 'error'
 
 export default function App() {
-  const [deviceName, setDeviceName] = useState<string | null>(null)
-  const [status, setStatus] = useState<'idle' | 'connecting' | 'connected' | 'error'>('idle')
-  const [error, setError] = useState<string | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const connectionRef = useRef<AndroidConnection | null>(null)
+  const sessionRef = useRef<MirroringSession | null>(null)
+  const pointerRef = useRef<{x:number;y:number;time:number} | null>(null)
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [deviceName, setDeviceName] = useState('Dispositivo Android')
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('Conecta tu teléfono para comenzar.')
+  const [fps, setFps] = useState(60)
+  const [maxSize, setMaxSize] = useState(1600)
+  const supported = typeof navigator !== 'undefined' && 'usb' in navigator && 'VideoDecoder' in window
+
+  useEffect(() => () => {
+    void sessionRef.current?.stop()
+    void connectionRef.current?.adb.close()
+  }, [])
 
   async function connectDevice() {
-    setStatus('connecting')
-    setError(null)
+    setPhase('connecting')
+    setError('')
+    setMessage('Esperando el permiso USB y la autorización ADB del teléfono…')
     try {
-      const device = await requestAndroidDevice()
-      setDeviceName(getDeviceLabel(device))
-      setStatus('connected')
+      const connection = await connectAndroid()
+      if (!connection) {
+        setPhase('idle')
+        setMessage('No se seleccionó ningún dispositivo.')
+        return
+      }
+      connectionRef.current = connection
+      setDeviceName(connection.name)
+      setPhase('ready')
+      setMessage('ADB conectado. Ya puedes iniciar la duplicación.')
     } catch (err) {
-      setStatus('error')
-      setError(err instanceof Error ? err.message : 'No se pudo seleccionar el dispositivo.')
+      setPhase('error')
+      setError(err instanceof Error ? err.message : 'No se pudo conectar por ADB.')
+      setMessage('La conexión no se pudo completar.')
     }
   }
 
-  const supported = isWebUsbSupported()
+  async function startStream() {
+    const connection = connectionRef.current
+    const canvas = canvasRef.current
+    if (!connection || !canvas) return
+    setPhase('starting')
+    setError('')
+    setMessage('Preparando scrcpy y el decodificador de vídeo…')
+    try {
+      const session = await startMirroring(connection.adb, canvas, { maxFps: fps, maxSize })
+      sessionRef.current = session
+      setPhase('streaming')
+      setMessage('Duplicación activa. Haz clic o arrastra sobre la pantalla para controlarla.')
+      void session.videoEnded.catch((err) => {
+        setPhase('error')
+        setError(err instanceof Error ? err.message : 'El flujo de vídeo se interrumpió.')
+      })
+    } catch (err) {
+      setPhase('error')
+      setError(err instanceof Error ? err.message : 'No se pudo iniciar scrcpy.')
+      setMessage('No se pudo iniciar la duplicación.')
+    }
+  }
+
+  async function stopStream() {
+    await sessionRef.current?.stop()
+    sessionRef.current = null
+    setPhase(connectionRef.current ? 'ready' : 'idle')
+    setMessage('Duplicación detenida.')
+  }
+
+  async function runInput(command: string) {
+    const adb = connectionRef.current?.adb
+    if (!adb || phase !== 'streaming') return
+    try { await adb.subprocess.spawnAndWait(command) }
+    catch (err) { setError(err instanceof Error ? err.message : 'No se pudo enviar la entrada al teléfono.') }
+  }
+
+  function point(event: React.PointerEvent<HTMLCanvasElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return {
+      x: Math.max(0, Math.min(event.currentTarget.width - 1, Math.round((event.clientX - rect.left) / rect.width * event.currentTarget.width))),
+      y: Math.max(0, Math.min(event.currentTarget.height - 1, Math.round((event.clientY - rect.top) / rect.height * event.currentTarget.height))),
+    }
+  }
+
+  function pointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (phase !== 'streaming') return
+    event.currentTarget.setPointerCapture(event.pointerId)
+    pointerRef.current = { ...point(event), time: Date.now() }
+  }
+
+  function pointerUp(event: React.PointerEvent<HTMLCanvasElement>) {
+    const start = pointerRef.current
+    pointerRef.current = null
+    if (!start || phase !== 'streaming') return
+    const end = point(event)
+    const distance = Math.hypot(end.x - start.x, end.y - start.y)
+    if (distance < 18) void runInput(`input tap ${start.x} ${start.y}`)
+    else {
+      const duration = Math.max(120, Math.min(900, Date.now() - start.time))
+      void runInput(`input swipe ${start.x} ${start.y} ${end.x} ${end.y} ${duration}`)
+    }
+  }
+
+  function keyDown(event: React.KeyboardEvent<HTMLCanvasElement>) {
+    const keyCodes: Record<string,string> = {
+      Enter:'KEYCODE_ENTER', Escape:'KEYCODE_BACK', Backspace:'KEYCODE_DEL',
+      ArrowUp:'KEYCODE_DPAD_UP', ArrowDown:'KEYCODE_DPAD_DOWN',
+      ArrowLeft:'KEYCODE_DPAD_LEFT', ArrowRight:'KEYCODE_DPAD_RIGHT',
+      Home:'KEYCODE_HOME', ' ':'KEYCODE_SPACE', Tab:'KEYCODE_TAB',
+    }
+    const code = keyCodes[event.key]
+    if (code && phase === 'streaming') {
+      event.preventDefault()
+      void runInput(`input keyevent ${code}`)
+    }
+  }
+
+  async function fullscreen() {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    if (document.fullscreenElement) await document.exitFullscreen()
+    else await canvas.requestFullscreen()
+  }
 
   return (
     <main className="shell">
@@ -28,41 +136,60 @@ export default function App() {
         <a className="brand" href="/" aria-label="scrcpy web inicio">
           <span className="brand-mark"><Activity size={19} /></span>
           <span>scrcpy<span className="brand-light">web</span></span>
-          <span className="version">PRE-ALPHA</span>
+          <span className="version">BETA</span>
         </a>
-        <div className="browser-status"><span className={supported ? 'dot online' : 'dot'} />{supported ? 'WebUSB disponible' : 'WebUSB no disponible'}</div>
+        <div className="browser-status"><span className={supported ? 'dot online' : 'dot'} />{supported ? 'WebUSB + WebCodecs disponibles' : 'Usa Chrome o Edge actualizado'}</div>
       </header>
 
       <section className="hero">
         <div className="eyebrow"><span /> ANDROID · USB · LOW LATENCY</div>
         <h1>Tu Android.<br /><span>Directo en el navegador.</span></h1>
-        <p className="intro">Duplica y controla tu dispositivo Android desde Chrome o Edge. Sin instalar una aplicación de escritorio.</p>
+        <p className="intro">Duplica y controla tu dispositivo Android desde Chrome o Edge. La conexión con el teléfono se realiza directamente por USB.</p>
 
         <section className="connect-card">
           <div className="card-heading">
             <div className="device-icon"><Smartphone size={22} /></div>
-            <div><h2>Conectar dispositivo</h2><p>Conecta tu Android por USB con la depuración USB activada.</p></div>
+            <div><h2>Conexión Android</h2><p>Activa las opciones de desarrollador y la depuración USB en tu teléfono.</p></div>
           </div>
           <div className="connection-row">
             <div className="usb-symbol"><Cable size={17} /></div>
-            <div className="connection-copy"><strong>{deviceName ?? 'Dispositivo Android'}</strong><span>{status === 'connected' ? 'Dispositivo seleccionado' : 'Esperando conexión USB'}</span></div>
-            <span className={status === 'connected' ? 'state connected' : 'state'}>{status === 'connected' ? 'SELECCIONADO' : 'SIN CONECTAR'}</span>
+            <div className="connection-copy"><strong>{deviceName}</strong><span>{message}</span></div>
+            <span className={phase === 'streaming' ? 'state connected' : 'state'}>{phase === 'streaming' ? 'EN DIRECTO' : phase === 'ready' ? 'ADB LISTO' : phase.toUpperCase()}</span>
           </div>
-          <button className="connect-button" onClick={connectDevice} disabled={!supported || status === 'connecting'}>
-            {status === 'connecting' ? 'Esperando dispositivo…' : status === 'connected' ? 'Seleccionar otro dispositivo' : 'Seleccionar dispositivo USB'}
-            <span>↗</span>
-          </button>
+          <div className="actions">
+            <button className="connect-button" onClick={connectDevice} disabled={!supported || phase === 'connecting' || phase === 'starting' || phase === 'streaming'}>
+              {phase === 'connecting' ? 'Conectando…' : connectionRef.current ? 'Conectar otro dispositivo' : 'Conectar por USB'} <span>↗</span>
+            </button>
+            {phase === 'ready' && <button className="secondary-button" onClick={startStream}>Iniciar pantalla</button>}
+            {phase === 'streaming' && <button className="secondary-button" onClick={stopStream}><Square size={14}/> Detener</button>}
+          </div>
           {error && <p className="error-message">{error}</p>}
-          <p className="permission-note">El navegador solicitará permiso para acceder al dispositivo USB.</p>
+          <p className="permission-note">Acepta «Permitir depuración USB» en la pantalla del teléfono cuando aparezca.</p>
+        </section>
+
+        <section className="screen-card">
+          <div className="screen-heading">
+            <div><strong><Monitor size={15}/> Pantalla del dispositivo</strong><span>{phase === 'streaming' ? 'H.264 · WebCodecs · USB' : 'Vista previa en espera'}</span></div>
+            <div className="screen-tools">
+              <label>FPS <select value={fps} onChange={e=>setFps(Number(e.target.value))} disabled={phase==='streaming'}><option value={30}>30</option><option value={60}>60</option><option value={120}>120</option></select></label>
+              <label>Resolución <select value={maxSize} onChange={e=>setMaxSize(Number(e.target.value))} disabled={phase==='streaming'}><option value={1024}>1024</option><option value={1600}>1600</option><option value={1920}>1920</option></select></label>
+              <button className="icon-button" onClick={fullscreen} title="Pantalla completa"><Maximize2 size={15}/></button>
+            </div>
+          </div>
+          <div className="screen-viewport">
+            <canvas ref={canvasRef} tabIndex={0} onPointerDown={pointerDown} onPointerUp={pointerUp} onKeyDown={keyDown} aria-label="Pantalla Android: clic para tocar, arrastra para deslizar"/>
+            {phase !== 'streaming' && <div className="screen-placeholder"><Smartphone size={30}/><span>{phase === 'starting' ? 'Iniciando flujo de vídeo…' : 'La pantalla aparecerá aquí'}</span></div>}
+          </div>
+          <p className="screen-hint">Clic = toque · Arrastrar = deslizar · Teclado: Enter, Escape y flechas</p>
         </section>
 
         <div className="feature-grid">
-          <div className="feature"><Zap size={17} /><div><strong>Hasta 120 FPS</strong><span>Objetivo de alta fluidez</span></div></div>
-          <div className="feature"><Monitor size={17} /><div><strong>Imagen en tiempo real</strong><span>Decodificación en el navegador</span></div></div>
-          <div className="feature"><Cable size={17} /><div><strong>Conexión USB</strong><span>WebUSB, sin servidor local</span></div></div>
+          <div className="feature"><Zap size={17} /><div><strong>60 FPS iniciales</strong><span>120 FPS disponibles para probar</span></div></div>
+          <div className="feature"><Monitor size={17} /><div><strong>Decodificación H.264</strong><span>WebCodecs en el navegador</span></div></div>
+          <div className="feature"><Cable size={17} /><div><strong>Sin puente local</strong><span>WebUSB directo desde Chrome/Edge</span></div></div>
         </div>
       </section>
-      <footer><span>SCRCPY WEB</span><span>El streaming y control ADB todavía están en desarrollo.</span></footer>
+      <footer><span>SCRCPY WEB</span><span>Vídeo y entrada táctil en desarrollo temprano · Audio desactivado</span></footer>
     </main>
   )
 }
