@@ -4,7 +4,6 @@ import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from '@yume-chan/adb-scrcpy'
 import {
   DefaultServerPath,
   ScrcpyInstanceId,
-  ScrcpyVideoCodecId,
 } from '@yume-chan/scrcpy'
 import {
   BitmapVideoFrameRenderer,
@@ -59,7 +58,7 @@ export async function startMirroring(
     maxSize: settings.maxSize,
     maxFps: settings.maxFps,
     videoBitRate: 8_000_000,
-    videoCodec: ScrcpyVideoCodecId.H264,
+    videoCodec: 'h264',
     sendDeviceMeta: true,
     sendCodecMeta: true,
     sendFrameMeta: true,
