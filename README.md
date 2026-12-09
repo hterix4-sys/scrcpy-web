@@ -1,45 +1,41 @@
 # scrcpy-web
 
-Browser-based Android mirroring and control using WebUSB and the scrcpy protocol.
+Browser-based Android screen mirroring over WebUSB, ADB and the scrcpy protocol.
 
-## Current status
+## Current implementation
 
-This repository contains the initial React + TypeScript + Vite interface and a first WebUSB device-selection step.
-
-**Not implemented yet:** ADB authentication and transport, scrcpy-server startup, video/audio streaming, decoding, touch and keyboard input. Selecting a USB device does not mean that screen mirroring is working yet.
+- WebUSB device chooser through `@yume-chan/adb-daemon-webusb`.
+- ADB RSA authentication with a browser credential store (IndexedDB).
+- Bundled scrcpy-server 3.3.3, verified by SHA-256 before deployment to Android.
+- H.264 video stream decoded with WebCodecs and rendered through WebGL when available.
+- Initial stream defaults: 60 FPS, 1600 px maximum dimension, 8 Mbps, audio off.
+- Basic touch input (tap/swipe) and navigation key input via ADB shell commands.
 
 ## Requirements
 
-- Chrome or Edge with WebUSB support.
-- A secure context (HTTPS or localhost).
-- Android device with Developer options and USB debugging enabled.
-- USB data cable.
+- Desktop Chrome or Edge with WebUSB and WebCodecs.
+- HTTPS in production, or localhost for development.
+- Android with Developer options and USB debugging enabled.
+- Data-capable USB cable. Unlock the phone and accept the RSA debugging prompt.
 
-## Development
+## Run locally
 
 ```bash
 npm install
 npm run dev
-```
-
-Create a production build:
-
-```bash
 npm run build
 ```
 
-## Planned milestones
+## Notes
 
-1. WebUSB device discovery and ADB interface handling.
-2. ADB authentication and shell/sync transport.
-3. Start a version-matched scrcpy-server on Android.
-4. Receive and decode H.264 video with WebCodecs.
-5. Render frames efficiently and add touch/keyboard control.
-6. Add H.265 where browser/device support permits, then tune for high refresh rates.
+The first stream implementation uses the stable ya-webadb 2.x packages with scrcpy-server 3.3.3. The scrcpy client/server protocol is version-sensitive; keep these versions aligned. The browser requests USB access and stores the ADB key locally in the browser origin. It does not use a Windows ADB process or a backend to carry the video.
 
-## Important notes
+On Windows, close native ADB/scrcpy and other programs that may own the USB interface. Depending on the phone's USB driver, Windows may need a WinUSB-compatible driver for WebUSB to claim the ADB interface.
 
-- WebUSB requires an explicit user permission and a secure browser context.
-- The browser must be able to claim the Android ADB USB interface. Driver configuration can affect access on Windows.
-- The scrcpy client/server protocol is version-sensitive; keep the server binary and client implementation aligned.
-- 120 FPS is a performance target, not a guarantee. Actual results depend on the phone, browser, USB connection, codec and display.
+60 FPS is the default for stability. 120 FPS is an optional setting and depends on the phone encoder, USB link, browser decoder and display refresh rate. It is not guaranteed.
+
+## Third-party components
+
+- [scrcpy](https://github.com/Genymobile/scrcpy), including scrcpy-server 3.3.3, is by Genymobile and distributed under Apache-2.0.
+- [ya-webadb](https://github.com/yume-chan/ya-webadb) provides the browser-side ADB and scrcpy protocol libraries.
+- See package metadata for each dependency's license.
