@@ -80,7 +80,11 @@ export default function App() {
   async function runInput(command: string) {
     const adb = connectionRef.current?.adb
     if (!adb || phase !== 'streaming') return
-    try { await adb.subprocess.spawnAndWait(command) }
+    try {
+      const shell = adb.subprocess.shellProtocol
+      if (shell) await shell.spawn(command).wait()
+      else await adb.subprocess.noneProtocol.spawn(command).wait()
+    }
     catch (err) { setError(err instanceof Error ? err.message : 'No se pudo enviar la entrada al teléfono.') }
   }
 
