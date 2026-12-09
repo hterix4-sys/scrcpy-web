@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { Activity, Cable, Monitor, Smartphone, Zap, Square, Maximize2 } from 'lucide-react'
 import { connectAndroid, type AndroidConnection } from './adb/connect'
 import { startMirroring, type MirroringSession } from './scrcpy/session'
@@ -82,7 +82,7 @@ export default function App() {
     catch (err) { setError(err instanceof Error ? err.message : 'No se pudo enviar la entrada al teléfono.') }
   }
 
-  function point(event: React.PointerEvent<HTMLCanvasElement>) {
+  function point(event: PointerEvent<HTMLCanvasElement>) {
     const rect = event.currentTarget.getBoundingClientRect()
     return {
       x: Math.max(0, Math.min(event.currentTarget.width - 1, Math.round((event.clientX - rect.left) / rect.width * event.currentTarget.width))),
@@ -109,7 +109,7 @@ export default function App() {
     }
   }
 
-  function keyDown(event: React.KeyboardEvent<HTMLCanvasElement>) {
+  function keyDown(event: KeyboardEvent<HTMLCanvasElement>) {
     const keyCodes: Record<string,string> = {
       Enter:'KEYCODE_ENTER', Escape:'KEYCODE_BACK', Backspace:'KEYCODE_DEL',
       ArrowUp:'KEYCODE_DPAD_UP', ArrowDown:'KEYCODE_DPAD_DOWN',
