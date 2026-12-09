@@ -1,4 +1,5 @@
 import type { Adb } from '@yume-chan/adb'
+import { ReadableStream } from '@yume-chan/stream-extra'
 import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from '@yume-chan/adb-scrcpy'
 import {
   DefaultServerPath,
