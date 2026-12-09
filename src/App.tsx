@@ -58,6 +58,7 @@ export default function App() {
       setPhase('streaming')
       setMessage('Duplicación activa. Haz clic o arrastra sobre la pantalla para controlarla.')
       void session.videoEnded.catch((err) => {
+        if (sessionRef.current !== session) return
         setPhase('error')
         setError(err instanceof Error ? err.message : 'El flujo de vídeo se interrumpió.')
       })
@@ -69,8 +70,9 @@ export default function App() {
   }
 
   async function stopStream() {
-    await sessionRef.current?.stop()
+    const current = sessionRef.current
     sessionRef.current = null
+    await current?.stop()
     setPhase(connectionRef.current ? 'ready' : 'idle')
     setMessage('Duplicación detenida.')
   }
