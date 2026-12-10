@@ -2,8 +2,11 @@ import type { Adb } from '@yume-chan/adb'
 import { ReadableStream } from '@yume-chan/stream-extra'
 import { AdbScrcpyClient, AdbScrcpyOptionsLatest } from '@yume-chan/adb-scrcpy'
 import {
+  AndroidMotionEventAction,
+  AndroidMotionEventButton,
   DefaultServerPath,
   ScrcpyInstanceId,
+  ScrcpyPointerId,
 } from '@yume-chan/scrcpy'
 import {
   BitmapVideoFrameRenderer,
@@ -21,6 +24,14 @@ export interface StreamSettings {
 
 export interface MirroringSession {
   videoEnded: Promise<void>
+  injectTouch(
+    action: AndroidMotionEventAction,
+    x: number,
+    y: number,
+    screenWidth: number,
+    screenHeight: number,
+    buttons: number,
+  ): Promise<void>
   stop(): Promise<void>
 }
 
@@ -68,6 +79,8 @@ export async function startMirroring(
   try {
     const video = await client.videoStream
     if (!video) throw new Error('scrcpy no inició el flujo de vídeo.')
+    const controller = client.controller
+    if (!controller) throw new Error('El canal de control nativo de scrcpy no está disponible.')
     const renderer = WebGLVideoFrameRenderer.isSupported
       ? new WebGLVideoFrameRenderer(canvas)
       : new BitmapVideoFrameRenderer(canvas)
@@ -79,6 +92,19 @@ export async function startMirroring(
     videoEnded.catch(() => {})
     return {
       videoEnded,
+      injectTouch(action, x, y, screenWidth, screenHeight, buttons) {
+        return controller.injectTouch({
+          action,
+          pointerId: ScrcpyPointerId.Finger,
+          pointerX: x,
+          pointerY: y,
+          screenWidth,
+          screenHeight,
+          pressure: action === AndroidMotionEventAction.Up ? 0 : 1,
+          actionButton: AndroidMotionEventButton.Primary,
+          buttons,
+        })
+      },
       async stop() {
         try { await client.close() } finally { decoder.dispose() }
       },
