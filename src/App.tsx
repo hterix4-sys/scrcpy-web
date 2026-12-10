@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { Activity, Cable, Monitor, Smartphone, Zap, Square, Maximize2 } from 'lucide-react'
 import { connectAndroid, type AndroidConnection } from './adb/connect'
 import { startMirroring, type MirroringSession } from './scrcpy/session'
+import { AndroidMotionEventAction, AndroidMotionEventButton } from '@yume-chan/scrcpy'
 
 type Phase = 'idle' | 'connecting' | 'ready' | 'starting' | 'streaming' | 'error'
 
@@ -9,7 +10,7 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const connectionRef = useRef<AndroidConnection | null>(null)
   const sessionRef = useRef<MirroringSession | null>(null)
-  const pointerRef = useRef<{x:number;y:number;time:number} | null>(null)
+  const pointerRef = useRef<{x:number;y:number} | null>(null)
   const [phase, setPhase] = useState<Phase>('idle')
   const [deviceName, setDeviceName] = useState('Dispositivo Android')
   const [error, setError] = useState('')
@@ -106,20 +107,47 @@ export default function App() {
   function pointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
     if (phase !== 'streaming') return
     event.currentTarget.setPointerCapture(event.pointerId)
-    pointerRef.current = { ...point(event), time: Date.now() }
+    const position = point(event)
+    pointerRef.current = position
+    const canvas = event.currentTarget
+    void sessionRef.current?.injectTouch(
+      AndroidMotionEventAction.Down,
+      position.x,
+      position.y,
+      canvas.width,
+      canvas.height,
+      AndroidMotionEventButton.Primary,
+    )
+  }
+
+  function pointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!pointerRef.current || phase !== 'streaming') return
+    const position = point(event)
+    pointerRef.current = position
+    const canvas = event.currentTarget
+    void sessionRef.current?.injectTouch(
+      AndroidMotionEventAction.Move,
+      position.x,
+      position.y,
+      canvas.width,
+      canvas.height,
+      AndroidMotionEventButton.Primary,
+    )
   }
 
   function pointerUp(event: React.PointerEvent<HTMLCanvasElement>) {
-    const start = pointerRef.current
+    if (!pointerRef.current || phase !== 'streaming') return
+    const position = point(event)
     pointerRef.current = null
-    if (!start || phase !== 'streaming') return
-    const end = point(event)
-    const distance = Math.hypot(end.x - start.x, end.y - start.y)
-    if (distance < 18) void runInput(`input tap ${start.x} ${start.y}`)
-    else {
-      const duration = Math.max(120, Math.min(900, Date.now() - start.time))
-      void runInput(`input swipe ${start.x} ${start.y} ${end.x} ${end.y} ${duration}`)
-    }
+    const canvas = event.currentTarget
+    void sessionRef.current?.injectTouch(
+      AndroidMotionEventAction.Up,
+      position.x,
+      position.y,
+      canvas.width,
+      canvas.height,
+      0,
+    )
   }
 
   function keyDown(event: KeyboardEvent<HTMLCanvasElement>) {
@@ -190,7 +218,7 @@ export default function App() {
             </div>
           </div>
           <div className="screen-viewport">
-            <canvas ref={canvasRef} tabIndex={0} onPointerDown={pointerDown} onPointerUp={pointerUp} onKeyDown={keyDown} aria-label="Pantalla Android: clic para tocar, arrastra para deslizar"/>
+            <canvas ref={canvasRef} tabIndex={0} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onKeyDown={keyDown} aria-label="Pantalla Android: clic para tocar, arrastra para deslizar"/>
             {phase !== 'streaming' && <div className="screen-placeholder"><Smartphone size={30}/><span>{phase === 'starting' ? 'Iniciando flujo de vídeo…' : 'La pantalla aparecerá aquí'}</span></div>}
           </div>
           <p className="screen-hint">Clic = toque · Arrastrar = deslizar · Teclado: Enter, Escape y flechas</p>
